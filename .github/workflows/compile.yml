@@ -1,0 +1,68 @@
+# Does UnderWhater Build still compile against the newest Rust server, Oxide and Carbon? Every morning, since all three update without
+# warning (Rust's monthly update, and hotfixes), on every push, and by hand. Nothing is kept: the game's files are only downloaded here.
+name: Compiles against the newest Rust, Oxide and Carbon
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The Rust server's game libraries, from Steam
+        run: |
+          mkdir -p "$RUNNER_TEMP/dd" && cd "$RUNNER_TEMP/dd"
+          curl -fsSL -o dd.zip https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-linux-x64.zip
+          unzip -q dd.zip && chmod +x DepotDownloader
+          echo 'regex:^RustDedicated_Data[/\\]Managed[/\\][^/\\]+\.dll$' > files.txt
+          ./DepotDownloader -app 258550 -os linux -filelist files.txt -dir "$RUNNER_TEMP/rust" | grep -iv "^ *[0-9.]*%" | tail -5
+          echo "RUST=$RUNNER_TEMP/rust/RustDedicated_Data/Managed" >> "$GITHUB_ENV"
+          echo "Rust server libraries: $(ls "$RUNNER_TEMP/rust/RustDedicated_Data/Managed" | wc -l)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The newest Oxide
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/oxide.zip" https://github.com/OxideMod/Oxide.Rust/releases/latest/download/Oxide.Rust-linux.zip
+          unzip -q "$RUNNER_TEMP/oxide.zip" -d "$RUNNER_TEMP/oxide"
+          echo "OXIDE=$(dirname "$(find "$RUNNER_TEMP/oxide" -name Oxide.Rust.dll | head -1)")" >> "$GITHUB_ENV"
+          echo "Oxide: $(gh release view -R OxideMod/Oxide.Rust --json tagName -q .tagName)" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: The newest Carbon
+        run: |
+          mkdir -p "$RUNNER_TEMP/carbon"
+          curl -fsSL -o "$RUNNER_TEMP/carbon.tgz" https://github.com/CarbonCommunity/Carbon/releases/download/production_build/Carbon.Linux.Release.tar.gz
+          tar -xzf "$RUNNER_TEMP/carbon.tgz" -C "$RUNNER_TEMP/carbon"
+          echo "CARBON=$(dirname "$(find "$RUNNER_TEMP/carbon" -name Carbon.Common.dll | head -1)")" >> "$GITHUB_ENV"
+          echo "Carbon: $(gh release view production_build -R CarbonCommunity/Carbon --json name -q .name)" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: On Oxide
+        shell: pwsh
+        run: |
+          # Oxide's copy of the game's files is public already, and brings its own Json.NET
+          ./.github/ci/check.ps1 -Refs "$env:RUST;$env:OXIDE" -Skip "Newtonsoft.Json.dll" -Source plugins/UnderWhaterBuild.cs -OutDir "$env:RUNNER_TEMP/out-oxide"
+          if ($LASTEXITCODE -ne 0) { "**Oxide: does not compile**" >> $env:GITHUB_STEP_SUMMARY; exit 1 }
+          "Oxide: compiles" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: On Carbon
+        shell: pwsh
+        run: |
+          # Carbon makes the game's files public in memory when it starts; here a copy is made public the same way
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/public" | Out-Null
+          ./.github/ci/publicize.ps1 -Cecil "$env:RUST/Mono.Cecil.dll" -In "$env:RUST/Assembly-CSharp.dll" -Out "$env:RUNNER_TEMP/public/Assembly-CSharp.dll"
+          ./.github/ci/check.ps1 -Refs "$env:RUST;$env:CARBON;$env:RUNNER_TEMP/public" -Define CARBON -LangVersion latest -Source plugins/UnderWhaterBuild.cs -OutDir "$env:RUNNER_TEMP/out-carbon"
+          if ($LASTEXITCODE -ne 0) { "**Carbon: does not compile**" >> $env:GITHUB_STEP_SUMMARY; exit 1 }
+          "Carbon: compiles" >> $env:GITHUB_STEP_SUMMARY
