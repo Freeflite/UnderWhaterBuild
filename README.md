@@ -4,7 +4,7 @@ A server plugin for **Rust** (the Facepunch survival game) by FreeFlite. Players
 
 It all runs on the server. Players use the normal game with no mods: everything they see is something the game already has.
 
-For **Oxide** (OxideMod, formerly uMod) and **Carbon** servers. Version 1.0.0.
+For **Oxide** (OxideMod, formerly uMod) and **Carbon** servers. Version 1.0.1.
 
 ## What it does
 
@@ -39,7 +39,7 @@ For **Oxide** (OxideMod, formerly uMod) and **Carbon** servers. Version 1.0.0.
 1. Put `plugins/UnderWhaterBuild.cs` in your server's `oxide/plugins` folder (or `carbon/plugins`).
 2. It loads by itself. It writes its settings to `oxide/config/UnderWhaterBuild.json`, its texts to `oxide/lang/en/UnderWhaterBuild.json` and what it keeps to `oxide/data/UnderWhaterBuild/`. On Carbon these are `carbon/configs`, `carbon/lang` and `carbon/data`.
 
-No other plugins are needed.
+No other plugins are needed. If **Auto Doors** is installed, it works alongside it: an underwater garage door stays open.
 
 ## For players
 
@@ -98,21 +98,57 @@ Who owns a base is up to the game: whoever is authorized on its tool cupboard. O
 
 ## Languages
 
-Every text players see is in `oxide/lang/en/UnderWhaterBuild.json`. To translate them, copy that file into another language's folder (`oxide/lang/de/`, `oxide/lang/fr/`...) and change the texts; `{0}`, `{1}` and so on are filled in, and may move about but not go. Each player gets the language their game is set to. The names of the gear stay the same in every language: they're how the plugin knows its items.
+Every text players and admins see is in `oxide/lang/en/UnderWhaterBuild.json`. To translate them, copy that file into another language's folder (`oxide/lang/de/`, `oxide/lang/fr/`...) and change the texts; `{0}`, `{1}` and so on are filled in, and may move about but not go. Each player gets the language their game is set to. The names of the gear stay the same in every language: they're how the plugin knows its items.
 
 The guide's pages are in `oxide/data/UnderWhaterBuild/Guide-en.json`. A `Guide-de.json` next to it, and so on, translates them; `uwb.guide reload` reads them again. The designs of the windows are in `Designs.json` next to it, and can be changed or added to.
 
 ## For admins
 
-Console commands (and some in chat) for looking into a base, for admins and players with `underwhaterbuild.admin`. They answer in English, like the log:
+For admins and players with `underwhaterbuild.admin`. What they answer is in the lang file too.
+
+**Looking into bases** (console)
 
 | Command | What it shows |
 |---|---|
 | `uwb.rooms` | Every pumped room: water, pumps, leaks, airlock, way in |
-| `uwb.air` | Every space's air, CO2, hydrogen, what it makes and uses |
-| `uwb.roomverify` | Whether every room comes out the same worked out from scratch |
-| `/uwb.room` | The room you stand in |
+| `uwb.air` | Every base's air, CO2 and hydrogen, and what makes and uses it |
+| `uwb.roomverify` | Whether every room comes out the same worked out from scratch. Once every 30 seconds at most |
+| `uwb.sea` | What sea each player in a base is shown |
+| `uwb.wide` | The wide garage doors. `uwb.wide refresh` sends them to everyone again, once every 30 seconds at most |
+| `uwb.tanks` | Submarines: their air and their extra tanks |
+| `uwb.float` | Floating air pumps |
+| `uwb.subpanel` | Submarine Air Panels |
+| `uwb.airboards` | Air Supply Boards |
+| `uwb.through` | Base Vents and their hoses |
+| `uwb.exhaust` | Fuel generators in a base, and their exhaust |
+| `uwb.dive` | The automatic diving gear, player by player |
+
+**Changing things** (console)
+
+| Command | What it does |
+|---|---|
 | `uwb.guide reload` | Reads the guide's text again after you've changed it |
+| `uwb.design [name]` | Lists the designs of the windows, or switches to another |
+| `uwb.pumpat <x> <y> <z>` | Starts looking after the base at that spot, as a pump would |
+| `uwb.roomcheck <x> <y> <z>` | Tests the dry zones of a room nobody pumps yet |
+| `uwb.pressdoor <door id> [outside]` | Presses a door as a player would; `outside` for one in the sea |
+| `uwb.gas <x> <y> <z> <air> <hydrogen> <co2>` | Sets the air of the base at that spot, each from 0 to 1 |
+| `uwb.ignite <x> <y> <z>` | Sets off the hydrogen of the base at that spot, if it has some and a flame |
+| `uwb.airfill` | Fresh air around every player |
+| `uwb.float spawn <x> <z> <angle>` | Puts a floating air pump on the water there |
+| `uwb.icons` | Lists the gear's pictures. `uwb.icons belt <slot> <name>` tries one on an item in your belt; `uwb.icons give <slot> <item> <name>` gives one |
+
+**In chat, where you stand**
+
+- `/uwb.room check`: the room you're in: its size, whether it's sealed, its water and pumps. `/uwb.room pump` starts or stops looking after this base, `flood` floods it, and `school <0-30>` sets its fish.
+- How the water looks from inside: `look <0-5>`, `bright <0-10>` and `haze <0-10>` for you; `murk <0-10>` (while water moves) and `zone <0-40>` (how far round a base the sea darkens) for everyone.
+- Switches for trying things: `airlock` (doors wait for the water, or not), `autoclose <seconds>` (airlock sea doors), `wetbuild` (placing things in a flooded base), `pumprate <n>`, `freepump`, `tide` and `pools` for everyone; `waves` and `seat` for you.
+- `/uwb.air`: the air where you stand. `minutes <n>` (how long a cube of air lasts a person), `blast` (hydrogen explosions on or off), `hydrogen <percent>`, `fill`, `flip` (which side the boards show), `paint` and `nudge red|yellow <right> <toward you> [wider]` (the oxygen generator's barrels).
+- `/uwb.tanks nudge <forward> <up> <out>` moves the hose fittings on the sub you look at, and `/uwb.exhaust end` or `/uwb.exhaust nudge <right> <up> <toward you>` the fuel generator's exhaust connector, in centimetres.
+
+The switches last until the plugin is reloaded; what `nudge` moves is kept.
+
+`uwb.gear`, `uwb.upgrade`, `uwb.tankpanel`, `uwb.floatpanel` and `uwb.guide open`, `close`, `page` and `chapter` work the plugin's own windows: nobody needs to type them.
 
 ## Cost to a server
 

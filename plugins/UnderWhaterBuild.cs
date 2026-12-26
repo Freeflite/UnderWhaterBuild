@@ -17,7 +17,7 @@ using Random = UnityEngine.Random;
 
 namespace Oxide.Plugins
 {
-    [Info("UnderWhater Build", "FreeFlite", "1.0.0")]
+    [Info("UnderWhater Build", "FreeFlite", "1.0.1")]
     [Description("Watertight bases under the sea, with pumps, airlocks, moon pools, air to breathe and submarines, built with the normal building system.")]
     public class UnderWhaterBuild : RustPlugin
     {
@@ -244,13 +244,17 @@ namespace Oxide.Plugins
         // folder (oxide/lang/de/, oxide/lang/fr/...) translates them, and each player gets the language their game is set to. {0}, {1} and so on are
         // filled in: they can move about in a translation, but not go. Each part keeps its texts next to its code, as Texts, and they're gathered
         // here. The names of our gear stay as they are in every language: they're how this plugin knows its items. What admins see from the uwb.
-        // console commands, which look into the workings, is in English, like the log.
+        // commands is in the same file, so it can be translated too; only the log stays in English.
         protected override void LoadDefaultMessages() => lang.RegisterMessages(English, this);
 
         // Static fields start in the order they're written, so this one comes before English, which gathers it.
         private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
         {
+            // What admins see from the uwb. commands
+            { "AdminDesignNowThereUwbDesign", "Now: {0}. There is: {1}. uwb.design <name> switches." },
+            { "AdminDesignOurWindowsAreFrom", "Our windows are in \"{0}\" from now on." },
             { "AdminOnly", "Admin only." },
+            { "AdminWait", "That goes through the whole server: once every {0} seconds. Try again in {1:0} s." },
             { "NoCraftPermission", "You don't have permission to craft or upgrade Underwater Gear on this server." }
         };
 
@@ -295,6 +299,17 @@ namespace Oxide.Plugins
 
         private bool Boss(BasePlayer p) => p != null && (p.IsAdmin || permission.UserHasPermission(p.UserIDString, AdminPermission));
         private bool Boss(ConsoleSystem.Arg arg) => arg.Connection == null || arg.IsAdmin || Boss(arg.Player());
+        // The admin commands that go through everything on the server run once every half minute at most, so nobody can lag it by repeating one.
+        private const float Cooldown = 30f;
+        private readonly Dictionary<string, float> lastRun = new Dictionary<string, float>();
+        private bool Cooling(ConsoleSystem.Arg arg, string what)
+        {
+            float was, now = Time.realtimeSinceStartup;
+            if (lastRun.TryGetValue(what, out was) && now - was < Cooldown) { SendReply(arg, Msg(arg.Player(), "AdminWait", Cooldown, Cooldown - (now - was))); return true; }
+            lastRun[what] = now;
+            return false;
+        }
+
         private bool MayCraft(BasePlayer p) => p != null && (settings.Permissions.EveryoneCrafts || Boss(p) || permission.UserHasPermission(p.UserIDString, CraftPermission));
 
         #endregion
@@ -378,13 +393,13 @@ namespace Oxide.Plugins
         {
             if (!Boss(arg)) return;
             var name = string.Join(" ", Enumerable.Range(0, 5).Select(i => arg.GetString(i)).Where(x => x != "").ToArray());
-            if (name == "") { SendReply(arg, $"Now: {settings.Design}. There is: {string.Join(", ", designs.Keys.ToArray())}. uwb.design <name> switches."); return; }
+            if (name == "") { SendReply(arg, Msg(arg.Player(), "AdminDesignNowThereUwbDesign", settings.Design, string.Join(", ", designs.Keys.ToArray()))); return; }
             ReadDesigns();   // with what was changed in the file just now
             if (!Wear(name)) return;
             settings.Design = designs.Keys.First(x => string.Equals(x, name, System.StringComparison.OrdinalIgnoreCase));
             SaveConfig();
             guide.Turn();
-            SendReply(arg, $"Our windows are in \"{settings.Design}\" from now on.");
+            SendReply(arg, Msg(arg.Player(), "AdminDesignOurWindowsAreFrom", settings.Design));
         }
 
         #endregion
@@ -818,6 +833,7 @@ namespace Oxide.Plugins
             protected string Msg(BasePlayer p, string key, params object[] args) => Main.Msg(p, key, args);
             protected bool Boss(BasePlayer p) => Main.Boss(p);
             protected bool Boss(ConsoleSystem.Arg arg) => Main.Boss(arg);
+            protected bool Cooling(ConsoleSystem.Arg arg, string what) => Main.Cooling(arg, what);
             protected bool MayCraft(BasePlayer p) => Main.MayCraft(p);
 
             protected void Puts(string text) => Main.Puts(text);
@@ -1236,6 +1252,16 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminIconsNothingThatSlot", "nothing in that slot" },
+                { "AdminIconsNowHasPicture", "{0} now has picture {1}" },
+                { "AdminIconsThatSlotTaken", "that slot is taken" },
+                { "AdminIconsNoRoom", "no room" },
+                { "AdminIconsBelt", "on the belt" },
+                { "AdminIconsPicture", "{0}: {1}, picture {2}" },
+                { "AdminIconsPicture2", "{0}: picture {1}, on {2} of {3}" },
+                { "AdminIconsNbelts", "\nbelts: " },
+                { "AdminIconsFreeSlots", "; free slots {0}" },
                 { "IconsWhat", "{0}: {1}" }   // on taking one in hand: the item's name, what it's for
             };
 
@@ -1308,10 +1334,10 @@ namespace Oxide.Plugins
                     foreach (var p in BasePlayer.activePlayerList.Where(Boss))
                     {
                         var item = p.inventory.containerBelt.GetSlot(arg.GetInt(1, 1) - 1);
-                        if (item == null) { SendReply(arg, "nothing in that slot"); continue; }
+                        if (item == null) { SendReply(arg, Msg(arg.Player(), "AdminIconsNothingThatSlot")); continue; }
                         item.iconImageId = id;
                         item.MarkDirty();
-                        SendReply(arg, $"{item.info.shortname} now has picture {id}");
+                        SendReply(arg, Msg(arg.Player(), "AdminIconsNowHasPicture", item.info.shortname, id));
                     }
                     return;
                 }
@@ -1321,16 +1347,16 @@ namespace Oxide.Plugins
                     foreach (var p in BasePlayer.activePlayerList.Where(Boss))
                     {
                         int slot = arg.GetInt(1, 1) - 1;
-                        if (p.inventory.containerBelt.GetSlot(slot) != null) { SendReply(arg, "that slot is taken"); continue; }
+                        if (p.inventory.containerBelt.GetSlot(slot) != null) { SendReply(arg, Msg(arg.Player(), "AdminIconsThatSlotTaken")); continue; }
                         var item = ItemManager.CreateByName(arg.GetString(2), 1);
                         item.name = string.Join(" ", Enumerable.Range(3, 5).Select(i => arg.GetString(i)).Where(x => x != "").ToArray());
-                        SendReply(arg, $"{item.name}: {(item.MoveToContainer(p.inventory.containerBelt, slot) ? "on the belt" : "no room")}, picture {item.iconImageId}");
+                        SendReply(arg, Msg(arg.Player(), "AdminIconsPicture", item.name, (item.MoveToContainer(p.inventory.containerBelt, slot) ? Msg(arg.Player(), "AdminIconsBelt") : Msg(arg.Player(), "AdminIconsNoRoom")), item.iconImageId));
                     }
                     return;
                 }
                 var all = All().ToList();
-                SendReply(arg, string.Join("\n", icons.Select(x => $"{x.Key}: picture {x.Value}, on {all.Count(i => Plain(i.name) == x.Key && i.iconImageId == x.Value)} of {all.Count(i => Plain(i.name) == x.Key)}").ToArray())
-                    + "\nbelts: " + string.Join(" | ", BasePlayer.activePlayerList.Select(p => string.Join(", ", p.inventory.containerBelt.itemList.OrderBy(i => i.position).Select(i => $"{i.position + 1} {i.info.shortname}{(i.iconImageId == 0 ? "" : "*")}").ToArray()) + $"; free slots {p.inventory.containerMain.capacity - p.inventory.containerMain.itemList.Count}").ToArray()));
+                SendReply(arg, string.Join("\n", icons.Select(x => Msg(arg.Player(), "AdminIconsPicture2", x.Key, x.Value, all.Count(i => Plain(i.name) == x.Key && i.iconImageId == x.Value), all.Count(i => Plain(i.name) == x.Key))).ToArray())
+                    + Msg(arg.Player(), "AdminIconsNbelts") + string.Join(" | ", BasePlayer.activePlayerList.Select(p => string.Join(", ", p.inventory.containerBelt.itemList.OrderBy(i => i.position).Select(i => $"{i.position + 1} {i.info.shortname}{(i.iconImageId == 0 ? "" : "*")}").ToArray()) + Msg(arg.Player(), "AdminIconsFreeSlots", p.inventory.containerMain.capacity - p.inventory.containerMain.itemList.Count)).ToArray()));
             }
 
             // 256 x 256 with a see-through background.
@@ -1445,6 +1471,98 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminLeakOpenFloodedRoomAbove", "open to a flooded room above {0}" },
+                { "AdminLeakBiggerThanCubes", "bigger than {0} cubes" },
+                { "AdminLeakText", "{0} at {1}" },
+                { "AdminLeakNoRoofAbove", "no roof above {0}" },
+                { "AdminLeakOpenHatchAbove", "open hatch above {0}" },
+                { "AdminLeakNoWall", "no wall" },
+                { "AdminLeakWindowWithoutStrengthenedGlass", "window without strengthened glass" },
+                { "AdminLeakOpenOrMissingDoor", "open or missing door" },
+                { "AdminRoomYouReNotInside", "You're not inside a building." },
+                { "AdminRoomLeaks", "LEAKS: " },
+                { "AdminRoomSealed", "SEALED" },
+                { "AdminRoomConnectedCube", "{0:0.##} connected cube(s), {1}." },
+                { "AdminRoomNoPumpHereYet", " No pump here yet." },
+                { "AdminRoomDryAbout", ", dry in about {0:F0} s" },
+                { "AdminRoomWaterPumpRunning", " Water {0:F0}%, {1} pump(s) running{2}." },
+                { "AdminRoomThisBaseLeftAlone", "This base is left alone now: no draining, no airlock." },
+                { "AdminRoomThisBaseLookedAfter", "This base is looked after now. " },
+                { "AdminRoomCanTDrainUntil", " It can't drain until that's sealed." },
+                { "AdminRoomDry", " It's dry." },
+                { "AdminRoomDryAbout2", " Dry in about {0:F0} s." },
+                { "AdminRoomNoPumpedRoomHere", "No pumped room here." },
+                { "AdminRoomFlooded", "Flooded." },
+                { "AdminRoomHazeWhileYouRe", "Haze {0:0.#} while you're in a pumped room." },
+                { "AdminRoomBrightness", "Brightness {0:0.#}." },
+                { "AdminRoomMurkWhileWaterMoving", "Murk while water is moving: {0:0.#}." },
+                { "AdminRoomNoExtraMurkWhile", "No extra murk while water is moving." },
+                { "AdminRoomSeaDarkensWithinM", "The sea darkens within {0:0.#} m of a pumped base." },
+                { "AdminRoomNoDarknessAroundBase", "No darkness around the base." },
+                { "AdminRoomInterlockDoorsWaitFor", "Interlock on: doors wait for the water." },
+                { "AdminRoomInterlockOffDoorsOpen", "Interlock off: doors open straight away." },
+                { "AdminRoomAirlockSeaDoorsShut", "Airlock sea doors shut after {0:0.#} s, garage doors after {1:0.#} s." },
+                { "AdminRoomSeaDoorsStayOpen", "Sea doors stay open until someone shuts them." },
+                { "AdminRoomYouCanPlaceHook", "You can place and hook up anything in a flooded base." },
+                { "AdminRoomNormalPlacementRulesFlooded", "Normal placement rules in flooded bases." },
+                { "AdminRoomPumpsWorkTimesAs", "Pumps work {0:0.#} times as fast as they should." },
+                { "AdminRoomTestPumpEveryBase", "Test pump on: every base drains as if it had at least one pump." },
+                { "AdminRoomTestPumpOffBases", "Test pump off: bases need real pumps." },
+                { "AdminRoomRoomWaterlineYouSee", "In a room at the waterline you see a calm sea just under its floor." },
+                { "AdminRoomRoomWaterlineYouSee2", "In a room at the waterline you see the sea where it really is, also across the room." },
+                { "AdminRoomMoonPoolsShowTheir", "Moon pools show their water." },
+                { "AdminRoomMoonPoolsShowNo", "Moon pools show no water, and you always see the real sea." },
+                { "AdminRoomWavesOffYourSea", "Waves off: your sea is lowered instead." },
+                { "AdminRoomWavesRealSeaWith", "Waves on: the real sea, with a buried dry zone." },
+                { "AdminRoomSittingDownNowShows", "Sitting down now shows you the real sea." },
+                { "AdminRoomChairsAreJustChairs", "Chairs are just chairs again." },
+                { "AdminRoomThick", "thick" },
+                { "AdminRoomDeepDark", "deep and dark" },
+                { "AdminRoomMurky", "murky" },
+                { "AdminRoomMurkyNoTint", "murky, no tint" },
+                { "AdminRoomMurkyButFurther", "murky, but further" },
+                { "AdminRoomClear", "clear" },
+                { "AdminRoomLook", "Look {0}: {1}." },
+                { "AdminRoomSwitchPumpHereFirst", "Switch on a pump here first." },
+                { "AdminRoomFish", "{0} fish." },
+                { "AdminRoomUsageUwbRoomCheck", "Usage: /uwb.room check | pump | flood | look <0-5> | bright <0-10> | murk <0-10> | zone <0-40> | airlock | autoclose <s> | wetbuild | pumprate <n> | freepump | waves | seat | haze <0-10> | school <0-30>" },
+                { "AdminCheckThatRoomAlreadyUse", "That room is already in use." },
+                { "AdminCheckNone", "none" },
+                { "AdminCheckWaterSurfaceYStanding", "water {0:F0}%: surface y={1}, a standing player is dry in {2} of {3} cells" },
+                { "AdminCheckBuriedZoneFromY", "buried zone: {0} from y={1:F1} to {2:F1}, covers every cell={3}; its walls end at y={4:F1}, lowest seabed there y={5:F1}, hidden={6}; server colliders on={7}" },
+                { "AdminCheckDrySpotsMOutside", "dry spots 0.5 m outside its walls: {0}" },
+                { "AdminShadeShadePieceCoversEvery", "shade: {0} piece(s), covers every cell={1}; its tunnels reach y={2:F1}, lowest seabed within 42 m y={3:F1}, hidden={4}; players who have it now={5}" },
+                { "AdminOpenNoBuildingHere", "No building here." },
+                { "AdminOpenYouReNotInside", "You're not inside a building (nothing overhead)." },
+                { "AdminOpenConnectedCubeM", "{0:0.##} connected cube(s), {1:F0} m3" },
+                { "AdminOpenMoonPoolOpening", ", {0} moon pool opening(s)" },
+                { "AdminOpenSealed", "Sealed." },
+                { "AdminOpenLeaks", "LEAKS ({0}): {1}" },
+                { "AdminWideWallOverMiddleWide", "{0} wall(s) over the middle of a wide door moved onto a half" },
+                { "AdminWideNoWideGarageDoors", "no wide garage doors" },
+                { "AdminWideDoubleWide", "double-wide" },
+                { "AdminWideBig", "big" },
+                { "AdminWideGone", "gone" },
+                { "AdminWideText", "in" },
+                { "AdminWideNone", "none" },
+                { "AdminWideFrameDoor", "{0} at {1}, frame {2}, door {3}" },
+                { "AdminVerifyRemembered", "remembered: " },
+                { "AdminVerifyNfromScratch", "\nfrom scratch: " },
+                { "AdminVerifyAllRoomsComeOut", "all {0} rooms come out the same from scratch" },
+                { "AdminVerifyNoSuchDoor", "No such door." },
+                { "AdminPressShut", "shut" },
+                { "AdminPressOpen", "open" },
+                { "AdminPressHeldDoorPressedNow", "held door pressed: now {0}, {1} door(s) waiting" },
+                { "AdminPressPressedNowDoorWaiting", "pressed {0}: now {1}, {2} door(s) waiting" },
+                { "AdminRoomsNobodyBase", "nobody in a base" },
+                { "AdminRoomsPoolTileNearestM", ", {0} pool tile(s), nearest {1:0.0} m off at {2:F1}" },
+                { "AdminRoomsBuriedZone", ", buried zone" },
+                { "AdminRoomsLookingMoonPool", ", looking at a moon pool" },
+                { "AdminRoomsNoWindows", ", no windows" },
+                { "AdminRoomsSea", "sea at {0:0.00}{1}{2}{3}{4}" },
+                { "AdminRoomsNoRooms", "no rooms" },
+                { "AdminRoomsCubesWaterPumpPumps", "{0:0.#} cubes at {1}: water {2:F0}/{3:F0}, pump={4} pumps={5} pumping={6:0.#} leaking={7:0.#}/min this room {8:0.##} from {9} faces seeped={10:0.0} idle=[{11}] cubes={12:0.##} draining={13:0.#}/s filling={14} airlock={15} pool={16} surface={17} wayIn={18} leaks={19} zones={20} fish={21} lowsea={22}" },
                 // A pump's state, for its tip (UwbUpgrades puts it after the pump's name)
                 { "RoomsPumpSwitchedOff", "switched off" },
                 { "RoomsPumpNoPower", "no power" },
@@ -2502,7 +2620,7 @@ namespace Oxide.Plugins
                     s.SurfaceHatch |= p.Scan.SurfaceHatch;
                     s.MoonPools += p.Scan.MoonPools;
                     s.PoolAt.AddRange(p.Scan.PoolAt);
-                    if (leaks) { if (s.Leaks.Count == 0) s.Leaks.Add($"open to a flooded room above {g.World(p.Up[0])}"); break; }
+                    if (leaks) { if (s.Leaks.Count == 0) s.Leaks.Add(Note("AdminLeakOpenFloodedRoomAbove", g.World(p.Up[0]))); break; }
                     foreach (var c in p.Down)
                     {
                         var q = partAt(g.Step(c, -1));
@@ -2511,7 +2629,7 @@ namespace Oxide.Plugins
                     }
                     foreach (var c in p.Up) { var q = partAt(g.Step(c, 1)); if (!todo.Contains(q) && !(holds(p) && !holds(q))) todo.Add(q); }
                 }
-                if (s.Cells.Count > most) s.Leaks.Add($"bigger than {most / 2} cubes");
+                if (s.Cells.Count > most) s.Leaks.Add(Note("AdminLeakBiggerThanCubes", most / 2));
                 s.Ball = new Ball(g, s.Cells);
                 far = parts.Any(p => p.Scan.Cells.Any(c => (g.World(c) - at).magnitude > reach - 2f * Cell));
                 return s;
@@ -2537,7 +2655,7 @@ namespace Oxide.Plugins
                         if (g.Walls.TryGetValue(w, out wall) && wall == "wall.window" && AboveSea(g.World(c).y + 1f)) { s.Surface++; continue; }   // its sill is above the waves
                         bool door = Covered(g, n) && g.Doors.ContainsKey(w) && apart(n);
                         if (Covered(g, n) && !door) Add(s, todo, n);
-                        else if (!door || !sea) { s.Holes.Add(g.Past(c, side, -0.1f) + Vector3.up * 0.75f); s.Leaks.Add($"{Wall(g, w)} at {g.Past(c, side, 0f)}"); }
+                        else if (!door || !sea) { s.Holes.Add(g.Past(c, side, -0.1f) + Vector3.up * 0.75f); s.Leaks.Add(Note("AdminLeakText", Wall(g, w), g.Past(c, side, 0f))); }
                     }
 
                     var above = g.Step(c, 1);
@@ -2550,10 +2668,10 @@ namespace Oxide.Plugins
                     }
                     else if (!FloorSealed(g, above))
                     {
-                        if (!Covered(g, above)) { s.Holes.Add(g.World(above)); s.Leaks.Add($"no roof above {g.World(c)}"); }
+                        if (!Covered(g, above)) { s.Holes.Add(g.World(above)); s.Leaks.Add(Note("AdminLeakNoRoofAbove", g.World(c))); }
                         else if (!frame) Add(s, todo, above);
                         else if (!apart(above)) part.Up.Add(c);
-                        else if (!sea) { s.Holes.Add(g.World(above)); s.Leaks.Add($"open hatch above {g.World(c)}"); }
+                        else if (!sea) { s.Holes.Add(g.World(above)); s.Leaks.Add(Note("AdminLeakOpenHatchAbove", g.World(c))); }
                     }
 
                     var below = g.Step(c, -1);
@@ -2665,9 +2783,9 @@ namespace Oxide.Plugins
             private static string Wall(Grid g, C w)
             {
                 string name;
-                if (!g.Walls.TryGetValue(w, out name)) return "no wall";
-                if (name == "wall.window") return "window without strengthened glass";
-                if (name == "wall.doorway" || name == "wall.frame") return "open or missing door";
+                if (!g.Walls.TryGetValue(w, out name)) return Note("AdminLeakNoWall");
+                if (name == "wall.window") return Note("AdminLeakWindowWithoutStrengthenedGlass");
+                if (name == "wall.doorway" || name == "wall.frame") return Note("AdminLeakOpenOrMissingDoor");
                 return name;
             }
 
@@ -2695,96 +2813,96 @@ namespace Oxide.Plugins
                 {
                     case "check":
                         var s = FindRoom(at);
-                        if (s == null || s.Cells.Count == 0) { msg = "You're not inside a building."; break; }
+                        if (s == null || s.Cells.Count == 0) { msg = Msg(player, "AdminRoomYouReNotInside"); break; }
                         var known = RoomAt(at);
-                        msg = $"{s.Volume / (2f * CellVolume):0.##} connected cube(s), {(s.Leaks.Count == 0 ? "SEALED" : "LEAKS: " + string.Join("; ", s.Leaks.Take(4).ToArray()))}." +
-                              (known == null ? " No pump here yet." : $" Water {100f * known.Water / known.Volume:F0}%, {known.Pumps} pump(s) running{(Drain(known) > 0f ? $", dry in about {known.Water / Drain(known):F0} s" : "")}.");
+                        msg = Msg(player, "AdminRoomConnectedCube", s.Volume / (2f * CellVolume), (s.Leaks.Count == 0 ? Msg(player, "AdminRoomSealed") : Msg(player, "AdminRoomLeaks") + string.Join("; ", s.Leaks.Take(4).ToArray()))) +
+                              (known == null ? Msg(player, "AdminRoomNoPumpHereYet") : Msg(player, "AdminRoomWaterPumpRunning", 100f * known.Water / known.Volume, known.Pumps, (Drain(known) > 0f ? Msg(player, "AdminRoomDryAbout", known.Water / Drain(known)) : "")));
                         break;
                     case "pump":
                         var existing = RoomAt(at);
-                        if (existing != null && existing.Pump) { existing.Pump = false; msg = "This base is left alone now: no draining, no airlock."; break; }
+                        if (existing != null && existing.Pump) { existing.Pump = false; msg = Msg(player, "AdminRoomThisBaseLeftAlone"); break; }
                         var r = Open(at, out msg);
                         if (r == null) break;
                         r.Pump = true;
                         if (r.School.Count == 0) MakeSchool(r, DefaultSchool);
                         Survey(r);
-                        msg = "This base is looked after now. " + msg + (r.Leaks.Count > 0 ? " It can't drain until that's sealed."
-                            : r.Dry ? " It's dry."
-                            : Drain(r) > 0f ? $" Dry in about {r.Water / Drain(r):F0} s." : " " + Texts["RoomsNeedsPump"]);
+                        msg = Msg(player, "AdminRoomThisBaseLookedAfter") + msg + (r.Leaks.Count > 0 ? Msg(player, "AdminRoomCanTDrainUntil")
+                            : r.Dry ? Msg(player, "AdminRoomDry")
+                            : Drain(r) > 0f ? Msg(player, "AdminRoomDryAbout2", r.Water / Drain(r)) : " " + Texts["RoomsNeedsPump"]);
                         break;
                     case "flood":
                         var f = RoomAt(at);
-                        if (f == null) { msg = "No pumped room here."; break; }
+                        if (f == null) { msg = Msg(player, "AdminRoomNoPumpedRoomHere"); break; }
                         f.Pump = false;
                         f.Water = f.Volume;
-                        msg = "Flooded.";
+                        msg = Msg(player, "AdminRoomFlooded");
                         break;
                     case "haze":
                         haze[player.userID] = Mathf.Clamp(n, 0f, 10f);
-                        msg = $"Haze {haze[player.userID]:0.#} while you're in a pumped room.";
+                        msg = Msg(player, "AdminRoomHazeWhileYouRe", haze[player.userID]);
                         break;
                     case "bright":
                         bright[player.userID] = Mathf.Clamp(n, 0f, 10f);
-                        msg = $"Brightness {bright[player.userID]:0.#}.";
+                        msg = Msg(player, "AdminRoomBrightness", bright[player.userID]);
                         break;
                     case "murk":
                         murkLevel = Mathf.Clamp(n, 0f, 10f);
-                        msg = murkLevel > 0f ? $"Murk while water is moving: {murkLevel:0.#}." : "No extra murk while water is moving.";
+                        msg = murkLevel > 0f ? Msg(player, "AdminRoomMurkWhileWaterMoving", murkLevel) : Msg(player, "AdminRoomNoExtraMurkWhile");
                         break;
                     case "zone":
                         zoneSize = Mathf.Clamp(n, 0f, 40f);
-                        msg = zoneSize > 0f ? $"The sea darkens within {zoneSize:0.#} m of a pumped base." : "No darkness around the base.";
+                        msg = zoneSize > 0f ? Msg(player, "AdminRoomSeaDarkensWithinM", zoneSize) : Msg(player, "AdminRoomNoDarknessAroundBase");
                         break;
                     case "airlock":
                         interlock = !interlock;
                         if (!interlock) { cycles.Clear(); foreach (var x in rooms) x.Filling = x.Draining = false; }
-                        msg = interlock ? "Interlock on: doors wait for the water." : "Interlock off: doors open straight away.";
+                        msg = interlock ? Msg(player, "AdminRoomInterlockDoorsWaitFor") : Msg(player, "AdminRoomInterlockOffDoorsOpen");
                         break;
                     case "autoclose":
                         autoClose = Mathf.Clamp(n, 0f, 600f);
-                        msg = autoClose > 0f ? $"Airlock sea doors shut after {autoClose:0.#} s, garage doors after {autoClose * GarageFactor:0.#} s." : "Sea doors stay open until someone shuts them.";
+                        msg = autoClose > 0f ? Msg(player, "AdminRoomAirlockSeaDoorsShut", autoClose, autoClose * GarageFactor) : Msg(player, "AdminRoomSeaDoorsStayOpen");
                         break;
                     case "wetbuild":
                         wetBuild = !wetBuild;
-                        msg = wetBuild ? "You can place and hook up anything in a flooded base." : "Normal placement rules in flooded bases.";
+                        msg = wetBuild ? Msg(player, "AdminRoomYouCanPlaceHook") : Msg(player, "AdminRoomNormalPlacementRulesFlooded");
                         break;
                     case "pumprate":
                         pumpRate = Mathf.Clamp(n, 0.1f, 200f);
-                        msg = $"Pumps work {pumpRate:0.#} times as fast as they should.";
+                        msg = Msg(player, "AdminRoomPumpsWorkTimesAs", pumpRate);
                         break;
                     case "freepump":
                         freePump = !freePump;
-                        msg = freePump ? "Test pump on: every base drains as if it had at least one pump." : "Test pump off: bases need real pumps.";
+                        msg = freePump ? Msg(player, "AdminRoomTestPumpEveryBase") : Msg(player, "AdminRoomTestPumpOffBases");
                         break;
                     case "tide":
                         tide = !tide;
-                        SendReply(player, tide ? "In a room at the waterline you see a calm sea just under its floor." : "In a room at the waterline you see the sea where it really is, also across the room.");
+                        SendReply(player, tide ? Msg(player, "AdminRoomRoomWaterlineYouSee") : Msg(player, "AdminRoomRoomWaterlineYouSee2"));
                         return;
                     case "pools":
                         pools = !pools;
-                        SendReply(player, pools ? "Moon pools show their water." : "Moon pools show no water, and you always see the real sea.");
+                        SendReply(player, pools ? Msg(player, "AdminRoomMoonPoolsShowTheir") : Msg(player, "AdminRoomMoonPoolsShowNo"));
                         return;
                     case "waves":
                         if (!noWaves.Remove(player.userID)) noWaves.Add(player.userID);
-                        msg = noWaves.Contains(player.userID) ? "Waves off: your sea is lowered instead." : "Waves on: the real sea, with a buried dry zone.";
+                        msg = noWaves.Contains(player.userID) ? Msg(player, "AdminRoomWavesOffYourSea") : Msg(player, "AdminRoomWavesRealSeaWith");
                         break;
                     case "seat":
                         if (!seaSeats.Remove(player.userID)) seaSeats.Add(player.userID);
-                        msg = seaSeats.Contains(player.userID) ? "Sitting down now shows you the real sea." : "Chairs are just chairs again.";
+                        msg = seaSeats.Contains(player.userID) ? Msg(player, "AdminRoomSittingDownNowShows") : Msg(player, "AdminRoomChairsAreJustChairs");
                         break;
                     case "look":
                         haze.Remove(player.userID);
                         looks[player.userID] = Mathf.Clamp((int)n, 0, Looks.Length - 1);
-                        msg = $"Look {looks[player.userID]}: {new[] { "clear", "murky, but further", "murky, no tint", "murky", "deep and dark", "thick" }[looks[player.userID]]}.";
+                        msg = Msg(player, "AdminRoomLook", looks[player.userID], new[] { Msg(player, "AdminRoomClear"), Msg(player, "AdminRoomMurkyButFurther"), Msg(player, "AdminRoomMurkyNoTint"), Msg(player, "AdminRoomMurky"), Msg(player, "AdminRoomDeepDark"), Msg(player, "AdminRoomThick") }[looks[player.userID]]);
                         break;
                     case "school":
                         var home = RoomAt(at);
-                        if (home == null) { msg = "Switch on a pump here first."; break; }
+                        if (home == null) { msg = Msg(player, "AdminRoomSwitchPumpHereFirst"); break; }
                         MakeSchool(home, Mathf.Clamp((int)n, 0, 30));
-                        msg = $"{home.School.Count} fish.";
+                        msg = Msg(player, "AdminRoomFish", home.School.Count);
                         break;
                     default:
-                        msg = "Usage: /uwb.room check | pump | flood | look <0-5> | bright <0-10> | murk <0-10> | zone <0-40> | airlock | autoclose <s> | wetbuild | pumprate <n> | freepump | waves | seat | haze <0-10> | school <0-30>";
+                        msg = Msg(player, "AdminRoomUsageUwbRoomCheck");
                         break;
                 }
                 Log($"{arg}: {msg}");
@@ -2796,7 +2914,7 @@ namespace Oxide.Plugins
                 var p = arg.Player();
                 if (p != null && !Boss(p)) return;
                 var at = new Vector3(arg.GetFloat(0), arg.GetFloat(1), arg.GetFloat(2));
-                if (RoomAt(at) != null) { SendReply(arg, "That room is already in use."); return; }
+                if (RoomAt(at) != null) { SendReply(arg, Msg(arg.Player(), "AdminCheckThatRoomAlreadyUse")); return; }
                 string msg;
                 var r = Open(at, out msg);
                 var lines = new List<string> { msg };
@@ -2811,7 +2929,7 @@ namespace Oxide.Plugins
                         UpdateBoxes(r);
                         Physics.SyncTransforms();
                         var dry = r.Cells.Where(c => { var f = r.Grid.World(c); return WaterLevel.Factor(f + Vector3.up * 0.5f, f + Vector3.up * 1.3f, 0.5f, false, false) <= 0f; }).ToList();
-                        lines.Add($"water {100 * water:F0}%: surface y={(r.Dry ? "none" : Plane(r).ToString("F2"))}, a standing player is dry in {dry.Count} of {r.Cells.Count} cells");
+                        lines.Add(Msg(arg.Player(), "AdminCheckWaterSurfaceYStanding", 100 * water, (r.Dry ? Msg(arg.Player(), "AdminCheckNone") : Plane(r).ToString("F2")), dry.Count, r.Cells.Count));
                     }
                     Bury(r);
                     Physics.SyncTransforms();
@@ -2828,7 +2946,7 @@ namespace Oxide.Plugins
                         bool covers = r.Cells.All(c => Corners(r.Grid, c).All(w => w.x >= lo.x && w.x <= hi.x && w.z >= lo.z && w.z <= hi.z && w.y >= lo.y && w.y <= hi.y));
                         float seabed = float.MaxValue;
                         for (float x = lo.x; x <= hi.x; x += 2f) for (float z = lo.z; z <= hi.z; z += 2f) seabed = Mathf.Min(seabed, TerrainMeta.HeightMap.GetHeight(new Vector3(x, 0f, z)));
-                        lines.Add($"buried zone: {hi - lo} from y={lo.y:F1} to {hi.y:F1}, covers every cell={covers}; its walls end at y={hi.y - 17.1f:F1}, lowest seabed there y={seabed:F1}, hidden={hi.y - 17.1f < seabed}; server colliders on={b.GetComponentsInChildren<Collider>().Count(c => c.enabled)}");
+                        lines.Add(Msg(arg.Player(), "AdminCheckBuriedZoneFromY", hi - lo, lo.y, hi.y, covers, hi.y - 17.1f, seabed, hi.y - 17.1f < seabed, b.GetComponentsInChildren<Collider>().Count(c => c.enabled)));
                     }
                     lines.Add(ShadeReport(r));
                     int leaks = 0;
@@ -2838,7 +2956,7 @@ namespace Oxide.Plugins
                             var o = r.Grid.Past(c, side, 0.5f);
                             if (!r.Cells.Contains(r.Grid.At(o + Vector3.up * 0.5f)) && !WaterLevel.Test(o + Vector3.up * 1.35f, false, false)) leaks++;
                         }
-                    lines.Add($"dry spots 0.5 m outside its walls: {leaks}");
+                    lines.Add(Msg(arg.Player(), "AdminCheckDrySpotsMOutside", leaks));
                     foreach (var b in r.Boxes) DropBox(b, true);
                     Remove(r);
                 }
@@ -3191,7 +3309,7 @@ namespace Oxide.Plugins
                 bool shaded = ShadeCovers(spots, up, r);
                 float low = float.MaxValue;
                 foreach (var spot in spots) for (float x = -42f; x <= 42f; x += 3f) for (float z = -42f; z <= 42f; z += 3f) low = Mathf.Min(low, TerrainMeta.HeightMap.GetHeight(spot + new Vector3(x, 0f, z)));
-                return $"shade: {spots.Count} piece(s), covers every cell={shaded}; its tunnels reach y={spots.Max(spot => spot.y) + MineTunnelTop:F1}, lowest seabed within 42 m y={low:F1}, hidden={spots.Max(spot => spot.y) + MineTunnelTop < low}; players who have it now={shades.Values.Count(x => x.Cells == r.Cells)}";
+                return Msg(null, "AdminShadeShadePieceCoversEvery", spots.Count, shaded, spots.Max(spot => spot.y) + MineTunnelTop, low, spots.Max(spot => spot.y) + MineTunnelTop < low, shades.Values.Count(x => x.Cells == r.Cells));
             }
 
             // Sent straight to the one player and never spawned here: when the server removes a real mine, it kills every player
@@ -3357,11 +3475,11 @@ namespace Oxide.Plugins
             private Room Open(Vector3 at, out string msg)
             {
                 var s = FindRoom(at);
-                if (s == null) { msg = "No building here."; return null; }
-                if (s.Cells.Count == 0) { msg = "You're not inside a building (nothing overhead)."; return null; }
-                msg = $"{s.Volume / (2f * CellVolume):0.##} connected cube(s), {s.Volume:F0} m3" +
-                      (s.MoonPools > 0 ? $", {s.MoonPools} moon pool opening(s)" : "") + ". " +
-                      (s.Leaks.Count == 0 ? "Sealed." : $"LEAKS ({s.Leaks.Count}): {string.Join("; ", s.Leaks.Take(4).ToArray())}");
+                if (s == null) { msg = Msg(null, "AdminOpenNoBuildingHere"); return null; }
+                if (s.Cells.Count == 0) { msg = Msg(null, "AdminOpenYouReNotInside"); return null; }
+                msg = Msg(null, "AdminOpenConnectedCubeM", s.Volume / (2f * CellVolume), s.Volume) +
+                      (s.MoonPools > 0 ? Msg(null, "AdminOpenMoonPoolOpening", s.MoonPools) : "") + ". " +
+                      (s.Leaks.Count == 0 ? Msg(null, "AdminOpenSealed") : Msg(null, "AdminOpenLeaks", s.Leaks.Count, string.Join("; ", s.Leaks.Take(4).ToArray())));
                 var r = RoomAt(at);
                 if (r == null)
                 {
@@ -4208,6 +4326,8 @@ namespace Oxide.Plugins
             // round it that has never been pumped out (a porch, the space round a sub dock being built) is the sea: a door from an airlock into
             // it is a sea door, and works in step with the airlock's other sea doors (my sub garage, FINDINGS 107).
             private static RoomsPart self;
+            // A text for the admin commands from code that works out rooms on its own, with no player to ask: in the server's language.
+            private static string Note(string key, params object[] args) => self != null ? self.Msg(null, key, args) : string.Format(English[key], args);
             private static bool Breached(Vector3 far)
             {
                 if (self == null) return false;
@@ -4711,6 +4831,7 @@ namespace Oxide.Plugins
                 if (!Boss(arg)) return;
                 if (arg.GetString(0) == "refresh")
                 {
+                    if (Cooling(arg, "wide")) return;
                     foreach (var x in wides)
                         foreach (var id in new[] { x.Frame, x.Door })
                             if (id != 0) Resend(BaseNetworkable.serverEntities.Find(new NetworkableId(id)) as BaseEntity);
@@ -4718,9 +4839,9 @@ namespace Oxide.Plugins
                     int moved = 0;
                     foreach (var w in BaseNetworkable.serverEntities.OfType<BuildingBlock>().Where(b => b.ShortPrefabName.StartsWith("wall") && !wides.Any(x => x.Frame == b.net.ID.Value)).ToList())
                         if (wides.Any(x => { var f = BaseNetworkable.serverEntities.Find(new NetworkableId(x.Frame)) as BaseEntity; return f != null && (w.transform.position - f.transform.position).magnitude < 2f * Tall * x.H + 0.5f; }) && OntoHalf(w, null, false)) moved++;
-                    if (moved > 0) SendReply(arg, $"{moved} wall(s) over the middle of a wide door moved onto a half");
+                    if (moved > 0) SendReply(arg, Msg(arg.Player(), "AdminWideWallOverMiddleWide", moved));
                 }
-                SendReply(arg, wides.Count == 0 ? "no wide garage doors" : string.Join("\n", wides.Select(x => { var f = BaseNetworkable.serverEntities.Find(new NetworkableId(x.Frame)) as BaseEntity; return $"{(x.H > 1 ? "big" : "double-wide")} at {(f == null ? "?" : f.transform.position.ToString("F1"))}, frame {(f == null ? "gone" : f.transform.localScale.ToString())}, door {(x.Door == 0 ? "none" : "in")}"; }).ToArray()));
+                SendReply(arg, wides.Count == 0 ? Msg(arg.Player(), "AdminWideNoWideGarageDoors") : string.Join("\n", wides.Select(x => { var f = BaseNetworkable.serverEntities.Find(new NetworkableId(x.Frame)) as BaseEntity; return Msg(arg.Player(), "AdminWideFrameDoor", (x.H > 1 ? Msg(arg.Player(), "AdminWideBig") : Msg(arg.Player(), "AdminWideDoubleWide")), (f == null ? "?" : f.transform.position.ToString("F1")), (f == null ? Msg(arg.Player(), "AdminWideGone") : f.transform.localScale.ToString()), (x.Door == 0 ? Msg(arg.Player(), "AdminWideNone") : Msg(arg.Player(), "AdminWideText"))); }).ToArray()));
             }
 
             // Rust takes a door away when the frame it was put in goes, even with the new wide frame standing in the same place. A wide door
@@ -5347,13 +5468,13 @@ namespace Oxide.Plugins
                 Recheck(rooms.ToList());
                 var full = rooms.Select(Sign).OrderBy(x => x).ToList();
                 if (quick.SequenceEqual(full)) return null;
-                return "remembered: " + string.Join("\n  ", quick.Except(full).ToArray()) + "\nfrom scratch: " + string.Join("\n  ", full.Except(quick).ToArray());
+                return Msg(null, "AdminVerifyRemembered") + string.Join("\n  ", quick.Except(full).ToArray()) + Msg(null, "AdminVerifyNfromScratch") + string.Join("\n  ", full.Except(quick).ToArray());
             }
 
             public void CcmdVerify(ConsoleSystem.Arg arg)
             {
-                if (!Boss(arg)) return;
-                SendReply(arg, UwbVerify() ?? $"all {rooms.Count} rooms come out the same from scratch");
+                if (!Boss(arg) || Cooling(arg, "roomverify")) return;
+                SendReply(arg, UwbVerify() ?? Msg(arg.Player(), "AdminVerifyAllRoomsComeOut", rooms.Count));
             }
 
             // Presses a door the way a player would, for tests with nobody around.
@@ -5361,7 +5482,7 @@ namespace Oxide.Plugins
             {
                 if (!Boss(arg)) return;
                 var door = BaseNetworkable.serverEntities.Find(new NetworkableId(arg.GetULong(0))) as Door;
-                if (door == null) { SendReply(arg, "No such door."); return; }
+                if (door == null) { SendReply(arg, Msg(arg.Player(), "AdminVerifyNoSuchDoor")); return; }
                 SendReply(arg, PressFor(door, arg.GetString(1) == "outside"));
             }
 
@@ -5372,11 +5493,11 @@ namespace Oxide.Plugins
                 if (held.Contains(door))
                 {
                     Press(door, null, outside);
-                    return $"held door pressed: now {(door.IsOpen() ? "open" : "shut")}, {cycles.Count} door(s) waiting";
+                    return Msg(null, "AdminPressHeldDoorPressedNow", (door.IsOpen() ? Msg(null, "AdminPressOpen") : Msg(null, "AdminPressShut")), cycles.Count);
                 }
                 door.SetOpen(open);
                 if (open) { if (rooms.Count == 0 || !HeldShut(door, null, outside)) recheck = true; } else OnDoorClosed(door, null);
-                return $"pressed {(open ? "open" : "shut")}: now {(door.IsOpen() ? "open" : "shut")}, {cycles.Count} door(s) waiting";
+                return Msg(null, "AdminPressPressedNowDoorWaiting", (open ? Msg(null, "AdminPressOpen") : Msg(null, "AdminPressShut")), (door.IsOpen() ? Msg(null, "AdminPressOpen") : Msg(null, "AdminPressShut")), cycles.Count);
             }
 
             public bool DryRoom(Vector3 at) => Ready(RoomAt(at));
@@ -5394,18 +5515,18 @@ namespace Oxide.Plugins
             public void CcmdSea(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, seaShown.Count == 0 ? "nobody in a base" : string.Join("\n", seaShown.Select(x =>
+                SendReply(arg, seaShown.Count == 0 ? Msg(arg.Player(), "AdminRoomsNobodyBase") : string.Join("\n", seaShown.Select(x =>
                 {
                     var p = BasePlayer.FindByID(x.Key);
-                    var near = p == null || x.Value.Room.PoolAt.Count == 0 ? "" : $", {x.Value.Room.PoolAt.Count} pool tile(s), nearest {x.Value.Room.PoolAt.Min(q => Vector3.Distance(q, p.eyes.position)):0.0} m off at {x.Value.Room.PoolAt.OrderBy(q => Vector3.Distance(q, p.eyes.position)).First():F1}";
-                    return $"sea at {x.Value.Sea:0.00}{(x.Value.Waves ? ", buried zone" : "")}{(x.Value.Pool ? ", looking at a moon pool" : "")}{near}{(x.Value.Room.Blind ? ", no windows" : "")}";
+                    var near = p == null || x.Value.Room.PoolAt.Count == 0 ? "" : Msg(arg.Player(), "AdminRoomsPoolTileNearestM", x.Value.Room.PoolAt.Count, x.Value.Room.PoolAt.Min(q => Vector3.Distance(q, p.eyes.position)), x.Value.Room.PoolAt.OrderBy(q => Vector3.Distance(q, p.eyes.position)).First());
+                    return Msg(arg.Player(), "AdminRoomsSea", x.Value.Sea, (x.Value.Waves ? Msg(arg.Player(), "AdminRoomsBuriedZone") : ""), (x.Value.Pool ? Msg(arg.Player(), "AdminRoomsLookingMoonPool") : ""), near, (x.Value.Room.Blind ? Msg(arg.Player(), "AdminRoomsNoWindows") : ""));
                 }).ToArray()));
             }
 
             public void CcmdRooms(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, rooms.Count == 0 ? "no rooms" : string.Join("\n", rooms.Select(r => $"{r.Size:0.#} cubes at {r.Grid.World(r.Seed)}: water {r.Water:F0}/{r.Volume:F0}, pump={r.Pump} pumps={r.Pumps} pumping={Pumping(r):0.#} leaking={Leaking(r):0.#}/min this room {r.Leak:0.##} from {r.Facing.Count} faces seeped={r.Seep:0.0} idle=[{Idle(r, null, true)}] cubes={r.Cubes:0.##} draining={Drain(r):0.#}/s filling={r.Filling} airlock={r.Airlock} pool={r.Pool} surface={r.Surface} wayIn={r.HasWayIn} leaks={r.Leaks.Count} zones={r.Buried.Count} fish={r.School.Count} lowsea={(r.Low == null ? "-" : Num(r.Low.Value))}").ToArray()));
+                SendReply(arg, rooms.Count == 0 ? Msg(arg.Player(), "AdminRoomsNoRooms") : string.Join("\n", rooms.Select(r => Msg(arg.Player(), "AdminRoomsCubesWaterPumpPumps", r.Size, r.Grid.World(r.Seed), r.Water, r.Volume, r.Pump, r.Pumps, Pumping(r), Leaking(r), r.Leak, r.Facing.Count, r.Seep, Idle(r, null, true), r.Cubes, Drain(r), r.Filling, r.Airlock, r.Pool, r.Surface, r.HasWayIn, r.Leaks.Count, r.Buried.Count, r.School.Count, (r.Low == null ? "-" : Num(r.Low.Value)))).ToArray()));
             }
 
             #endregion
@@ -6574,6 +6695,13 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminTanksLookSubWithExtra", "Look at a sub with extra tanks: /uwb.tanks nudge <forward> <up> <out>   moves its hose fittings, in centimetres. Minus goes the other way." },
+                { "AdminTanksForwardUpOut", "{0:0} forward, {1:0} up, {2:0} out." },
+                { "AdminTanksNoSubmarines", "no submarines" },
+                { "AdminTanksMissing", "missing" },
+                { "AdminTanksHeldTetheredFittings", ", held={0}, tethered={1}, fittings {2}" },
+                { "AdminTanksItsOwnAir", "{0} at {1:F1}: {2} Its own air {3:0}%{4}" },
                 // The panel
                 { "TanksTitle", "SUBMARINE AIR TANKS" },
                 { "TanksCount", "{0} of {1} extra tanks" },   // fitted, the most there can be
@@ -6916,7 +7044,7 @@ namespace Oxide.Plugins
             {
                 if (p == null || !Boss(p)) { if (p != null) SendReply(p, Msg(p, "AdminOnly")); return; }
                 var s = Seen(p);
-                if (s == null || args.Length < 2 || args[0].ToLowerInvariant() != "nudge") { SendReply(p, "Look at a sub with extra tanks: /uwb.tanks nudge <forward> <up> <out>   moves its hose fittings, in centimetres. Minus goes the other way."); return; }
+                if (s == null || args.Length < 2 || args[0].ToLowerInvariant() != "nudge") { SendReply(p, Msg(p, "AdminTanksLookSubWithExtra")); return; }
                 var n = new float[3];
                 for (int i = 0; i < 3; i++) if (args.Length > i + 1) float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]);
                 Spot spot;
@@ -6932,7 +7060,7 @@ namespace Oxide.Plugins
                     if (pair.Value.Held) Release(x, pair.Value);
                     else { var two = Ends(pair.Value); for (int i = 0; i < 2; i++) if (two[i] != null) Mount(x, two[i], i); }
                 }
-                SendReply(p, $"{spot.Forward * 100f:0} forward, {spot.Up * 100f:0} up, {spot.Out * 100f:0} out.");
+                SendReply(p, Msg(p, "AdminTanksForwardUpOut", spot.Forward * 100f, spot.Up * 100f, spot.Out * 100f));
                 Puts($"fittings on {s.ShortPrefabName}: forward {spot.Forward:0.000}, up {spot.Up:0.000}, out {spot.Out:0.000}");
             }
 
@@ -7173,7 +7301,7 @@ namespace Oxide.Plugins
             {
                 if (!Boss(arg)) return;
                 var all = BaseNetworkable.serverEntities.OfType<BaseSubmarine>().ToList();
-                SendReply(arg, all.Count == 0 ? "no submarines" : string.Join("\n", all.Select(s => $"{s.ShortPrefabName} at {s.transform.position:F1}: {Describe(null, s)} Its own air {s.Oxygen * 100f:0}%{(Of(s) == null ? "" : $", held={Of(s).Held}, tethered={tied.ContainsKey(s)}, fittings {string.Join(" ", Ends(Of(s)).Select(e => e == null ? "missing" : $"{e.transform.position:F2}{(Hosed(e) ? " with a hose" : "")}").ToArray())}")}").ToArray()));
+                SendReply(arg, all.Count == 0 ? Msg(arg.Player(), "AdminTanksNoSubmarines") : string.Join("\n", all.Select(s => Msg(arg.Player(), "AdminTanksItsOwnAir", s.ShortPrefabName, s.transform.position, Describe(null, s), s.Oxygen * 100f, (Of(s) == null ? "" : Msg(arg.Player(), "AdminTanksHeldTetheredFittings", Of(s).Held, tied.ContainsKey(s), string.Join(" ", Ends(Of(s)).Select(e => e == null ? Msg(arg.Player(), "AdminTanksMissing") : $"{e.transform.position:F2}{(Hosed(e) ? " with a hose" : "")}").ToArray()))))).ToArray()));
             }
         }
 
@@ -7211,6 +7339,9 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminFloatNoFloatingAirPumps", "no floating air pumps" },
+                { "AdminFloatMOffItsSpot", "at ({0:0.00}, {1:0.00}, {2:0.00}), {3:0.00} m off its spot, leaning {4:0} degrees, armor {5} {6:0}%, boat {7:0}%, stands up to {8}: {9}" },
                 { "FloatPlaced", "Press use anywhere on the boat to fuel it, start it and upgrade it. Then run a hose from the manifold under the boat to a Base Vent on the inside of your base. Its fitting comes out through the wall." },
                 { "FloatNotYours", "This pump belongs to someone else's base." },
                 { "FloatDamagedPickUp", "It's damaged. Repair it before you pick it up." },
@@ -7568,7 +7699,7 @@ namespace Oxide.Plugins
                     Vector3 at = put.transform.position;
                     float yaw = put.transform.eulerAngles.y;
                     put.Kill();
-                    if (Make(at, yaw, by == null ? 0 : by.userID.Get(), null, levels) == null || by == null) return;
+                    if (Make(at, yaw, by == null ? 0UL : (ulong)by.userID, null, levels) == null || by == null) return;
                     SendReply(by, Msg(by, "FloatPlaced"));
                 });
             }
@@ -8072,12 +8203,12 @@ namespace Oxide.Plugins
                 {
                     Make(new Vector3(arg.GetFloat(1), 0f, arg.GetFloat(2)), arg.GetFloat(3), 0);
                 }
-                SendReply(arg, pumps.Count == 0 ? "no floating air pumps" : string.Join("\n", pumps.Select(p =>
+                SendReply(arg, pumps.Count == 0 ? Msg(arg.Player(), "AdminFloatNoFloatingAirPumps") : string.Join("\n", pumps.Select(p =>
                 {
                     var at = p.Hull.transform.position;
                     var off = at - p.Spot;
                     off.y = 0f;
-                    return $"at ({at.x:0.00}, {at.y:0.00}, {at.z:0.00}), {off.magnitude:0.00} m off its spot, leaning {Vector3.Angle(p.Hull.transform.up, Vector3.up):0} degrees, armor {Plates[p.Levels[4]]} {p.Plate * 100f:0}%, boat {p.Body * 100f:0}%, stands up to {Stands(null, p)}: {Status(null, p)}";
+                    return Msg(arg.Player(), "AdminFloatMOffItsSpot", at.x, at.y, at.z, off.magnitude, Vector3.Angle(p.Hull.transform.up, Vector3.up), Plates[p.Levels[4]], p.Plate * 100f, p.Body * 100f, Stands(null, p), Status(null, p));
                 }).ToArray()));
             }
         }
@@ -8112,6 +8243,10 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminThroughNoneFitted", "none fitted" },
+                { "AdminThroughNone", "none" },
+                { "AdminThroughHeadFittingHose", "#{0} {1} Head at {2:F2}, fitting at {3:F2}, hose={4}" },
                 // A Base Vent, or any sprinkler pushed through.
                 { "VentsVent", "Vent" },   // what one is called on the outside
                 { "VentsAirSupply", "Air Supply" },   // and on the inside
@@ -8560,7 +8695,7 @@ namespace Oxide.Plugins
             {
                 if (!Boss(arg)) return;
                 var mine = sprinklers.Where(s => s != null && !s.IsDestroyed && fitted.ContainsKey(s.net.ID.Value) && fitted[s.net.ID.Value] > 0f).ToList();
-                SendReply(arg, mine.Count == 0 ? "none fitted" : string.Join("\n", mine.Select(s => $"#{s.net.ID.Value} {Describe(null, s)} Head at {s.transform.TransformPoint(Vector3.up * 0.42f):F2}, fitting at {s.transform.TransformPoint(s.inputs[0].handlePosition):F2}, hose={(s.inputs[0].connectedTo.Get() == null ? "none" : s.inputs[0].connectedTo.Get().ShortPrefabName)}").ToArray()));
+                SendReply(arg, mine.Count == 0 ? Msg(arg.Player(), "AdminThroughNoneFitted") : string.Join("\n", mine.Select(s => Msg(arg.Player(), "AdminThroughHeadFittingHose", s.net.ID.Value, Describe(null, s), s.transform.TransformPoint(Vector3.up * 0.42f), s.transform.TransformPoint(s.inputs[0].handlePosition), (s.inputs[0].connectedTo.Get() == null ? Msg(arg.Player(), "AdminThroughNone") : s.inputs[0].connectedTo.Get().ShortPrefabName))).ToArray()));
             }
         }
 
@@ -8625,6 +8760,32 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminAirOneCubeAirLasts", "One cube of air lasts one person standing still {0:0.#} minutes." },
+                { "AdminAirHydrogenExplosionsAre", "Hydrogen explosions are ON." },
+                { "AdminAirHydrogenExplosionsAreOff", "Hydrogen explosions are off." },
+                { "AdminAirYouReNotDry", "You're not in a dry room." },
+                { "AdminAirUwbAirHydrogenPercent", "/uwb.air hydrogen <percent>" },
+                { "AdminAirSwitchedOff", "switched off" },
+                { "AdminAirGetOut", "ON: get out!" },
+                { "AdminAirHydrogenSetFlameLit", "Hydrogen set to {0:0}%. {1} flame(s) lit in here. Explosions are {2}." },
+                { "AdminAirFreshAir", "Fresh air: 100%." },
+                { "AdminAirYouReNotPumped", "You're not in a pumped base." },
+                { "AdminAirBoardDisplaysAreIts", "The board's displays are on its other side now." },
+                { "AdminAirUwbAirNudgeRed", "/uwb.air nudge <red|yellow> <right> <toward you> [wider]   all in centimetres as you see them, facing the generator. Minus goes the other way." },
+                { "AdminAirRedYellow", "Red {0:0.00} {1:0.00} {2:0.00}, yellow {3:0.00} {4:0.00} {5:0.00}" },
+                { "AdminAirBarrelColours", "Barrel colours {0} of {1}." },
+                { "AdminAirAirGoodForMin", "Air: {0:0}%, good for {1} min without generators. {2} Hydrogen {3:0}%, CO2 {4:0}%." },
+                { "AdminAirGeneratorNotVented", " {0} generator(s) not vented. {1}" },
+                { "AdminAirNoDryBaseThere", "no dry base there" },
+                { "AdminAirSet", "set" },
+                { "AdminAirNothingSetOffHydrogen", "nothing to set off: hydrogen {0:0}%, {1} flame(s)" },
+                { "AdminAirBoom", "boom" },
+                { "AdminAirFilledAirAroundPlayer", "filled the air around {0} player(s)" },
+                { "AdminAirNoBases", "no bases" },
+                { "AdminAirIntoSealedRoom", " ({0} into a sealed room)" },
+                { "AdminAirLowestFlameLimit", ", lowest flame limit {0:0.0}%" },
+                { "AdminAirBaseAirMinHydrogen", "base at {0}: air {1:0.0}%, {2} min, hydrogen {3:0.0}%, co2 {4:0.0}%, vented {5}/{6}{7}, docks {8}, subs on panels {9}, exhaust from {10}, piped to {11} from {12}, supply {13:0.0} need {14:0.0}, air by cell {15:0}-{16:0}%, flare-ups so far {17}{18}. {19}" },
                 { "AirCantTake", "You can't take things from someone else's base." },
                 // How an Oxygen Generator is doing, in UwbUpgrades' tip after its name
                 { "AirWaiting", "waiting for a sealed, pumped out room around it" },
@@ -10029,13 +10190,13 @@ namespace Oxide.Plugins
                 {
                     float n;
                     if (args.Length > 1 && float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out n)) minutes = Mathf.Clamp(n, 0.5f, 1440f);
-                    SendReply(player, $"One cube of air lasts one person standing still {minutes:0.#} minutes.");
+                    SendReply(player, Msg(player, "AdminAirOneCubeAirLasts", minutes));
                     return;
                 }
                 if (arg == "blast")
                 {
                     blast = !blast;
-                    SendReply(player, blast ? "Hydrogen explosions are ON." : "Hydrogen explosions are off.");
+                    SendReply(player, blast ? Msg(player, "AdminAirHydrogenExplosionsAre") : Msg(player, "AdminAirHydrogenExplosionsAreOff"));
                     return;
                 }
                 if (arg == "hydrogen")
@@ -10043,15 +10204,15 @@ namespace Oxide.Plugins
                     float n;
                     var spot = player.transform.position + Vector3.up * 0.9f;
                     var b = BaseAt(spot);
-                    if (b == null || args.Length < 2 || !float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out n)) { SendReply(player, b == null ? "You're not in a dry room." : "/uwb.air hydrogen <percent>"); return; }
+                    if (b == null || args.Length < 2 || !float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out n)) { SendReply(player, b == null ? Msg(player, "AdminAirYouReNotDry") : Msg(player, "AdminAirUwbAirHydrogenPercent")); return; }
                     foreach (var c in b.Dry) cellGas[Key(c)] = new Vector3(b.Air, Mathf.Clamp01(n / 100f), b.Co2);
-                    SendReply(player, $"Hydrogen set to {Mathf.Clamp(n, 0f, 100f):0}%. {b.Flames} flame(s) lit in here. Explosions are {(blast ? "ON: get out!" : "switched off")}.");
+                    SendReply(player, Msg(player, "AdminAirHydrogenSetFlameLit", Mathf.Clamp(n, 0f, 100f), b.Flames, (blast ? Msg(player, "AdminAirGetOut") : Msg(player, "AdminAirSwitchedOff"))));
                     return;
                 }
                 if (arg == "fill")
                 {
                     var spot = player.transform.position + Vector3.up * 0.9f;
-                    SendReply(player, Refill(spot) ? "Fresh air: 100%." : "You're not in a pumped base.");
+                    SendReply(player, Refill(spot) ? Msg(player, "AdminAirFreshAir") : Msg(player, "AdminAirYouReNotPumped"));
                     return;
                 }
                 if (arg == "flip")
@@ -10059,7 +10220,7 @@ namespace Oxide.Plugins
                     boardFlip = !boardFlip;
                     foreach (var x in signs.ToList()) Undress(x);
                     Tick();
-                    SendReply(player, "The board's displays are on its other side now.");
+                    SendReply(player, Msg(player, "AdminAirBoardDisplaysAreIts"));
                     return;
                 }
                 if (arg == "nudge")
@@ -10067,7 +10228,7 @@ namespace Oxide.Plugins
                     var spot = args.Length > 1 && args[1].ToLowerInvariant() == "red" ? red : args.Length > 1 && args[1].ToLowerInvariant() == "yellow" ? yellow : null;
                     var n = new float[3];
                     for (int i = 0; i < 3; i++) if (args.Length > i + 2) float.TryParse(args[i + 2], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]);
-                    if (spot == null) { SendReply(player, "/uwb.air nudge <red|yellow> <right> <toward you> [wider]   all in centimetres as you see them, facing the generator. Minus goes the other way."); return; }
+                    if (spot == null) { SendReply(player, Msg(player, "AdminAirUwbAirNudgeRed")); return; }
                     float real = 0.01f / unitSize;
                     spot.X -= n[0] * real;
                     spot.Z += n[1] * real;
@@ -10075,7 +10236,7 @@ namespace Oxide.Plugins
                     Store("UwbBarrels", new List<Spot> { red, yellow });
                     foreach (var u in units.ToList()) Undress(u);
                     Tick();
-                    SendReply(player, $"Red {red.X:0.00} {red.Z:0.00} {red.Wide:0.00}, yellow {yellow.X:0.00} {yellow.Z:0.00} {yellow.Wide:0.00}");
+                    SendReply(player, Msg(player, "AdminAirRedYellow", red.X, red.Z, red.Wide, yellow.X, yellow.Z, yellow.Wide));
                     Puts($"barrels: red {red.X:0.000} {red.Z:0.000} {red.Wide:0.000}, yellow {yellow.X:0.000} {yellow.Z:0.000} {yellow.Wide:0.000}");
                     return;
                 }
@@ -10084,12 +10245,12 @@ namespace Oxide.Plugins
                     paint = (paint + 1) % Paints.Length;
                     foreach (var u in units.ToList()) Undress(u);
                     Tick();
-                    SendReply(player, $"Barrel colours {paint + 1} of {Paints.Length}.");
+                    SendReply(player, Msg(player, "AdminAirBarrelColours", paint + 1, Paints.Length));
                     return;
                 }
                 var at = player.transform.position + Vector3.up * 0.9f;
                 var here = BaseAt(at, true);
-                SendReply(player, here == null ? "You're not in a pumped base." : $"Air: {here.Air * 100f:0}%, good for {MinutesLeft(here)} min without generators. {Report(player, here)} Hydrogen {here.Hydrogen * 100f:0}%, CO2 {here.Co2 * 100f:0}%." + (here.Running > here.Vented ? $" {here.Running - here.Vented} generator(s) not vented. {Msg(player, here.VentedIndoors > 0 ? "AirVentIndoors" : "AirVentHelp")}" : ""));
+                SendReply(player, here == null ? Msg(player, "AdminAirYouReNotPumped") : Msg(player, "AdminAirAirGoodForMin", here.Air * 100f, MinutesLeft(here), Report(player, here), here.Hydrogen * 100f, here.Co2 * 100f) + (here.Running > here.Vented ? Msg(player, "AdminAirGeneratorNotVented", here.Running - here.Vented, Msg(player, here.VentedIndoors > 0 ? "AirVentIndoors" : "AirVentHelp")) : ""));
             }
 
             private bool Refill(Vector3 at)
@@ -10106,9 +10267,9 @@ namespace Oxide.Plugins
                 if (!Boss(arg)) return;
                 var at = new Vector3(arg.GetFloat(0), arg.GetFloat(1), arg.GetFloat(2));
                 var b = BaseAt(at);
-                if (b == null) { SendReply(arg, "no dry base there"); return; }
+                if (b == null) { SendReply(arg, Msg(arg.Player(), "AdminAirNoDryBaseThere")); return; }
                 foreach (var c in b.Dry) cellGas[Key(c)] = new Vector3(arg.GetFloat(3), arg.GetFloat(4), arg.GetFloat(5));
-                SendReply(arg, "set");
+                SendReply(arg, Msg(arg.Player(), "AdminAirSet"));
             }
 
             // For tests on one base only: whatever the switch says, blow up the base at this spot if it has hydrogen and a flame.
@@ -10117,22 +10278,22 @@ namespace Oxide.Plugins
                 if (!Boss(arg)) return;
                 var at = new Vector3(arg.GetFloat(0), arg.GetFloat(1), arg.GetFloat(2));
                 var b = BaseAt(at);
-                if (b == null || b.Hydrogen < Explosive || b.FlameAt.Count == 0) { SendReply(arg, b == null ? "no dry base there" : $"nothing to set off: hydrogen {b.Hydrogen * 100f:0}%, {b.FlameAt.Count} flame(s)"); return; }
+                if (b == null || b.Hydrogen < Explosive || b.FlameAt.Count == 0) { SendReply(arg, b == null ? Msg(arg.Player(), "AdminAirNoDryBaseThere") : Msg(arg.Player(), "AdminAirNothingSetOffHydrogen", b.Hydrogen * 100f, b.FlameAt.Count)); return; }
                 Explode(b, b.FlameAt[0].Key);
                 foreach (var c in b.Dry) cellGas[Key(c)] = new Vector3(b.Air, b.Hydrogen, b.Co2);
-                SendReply(arg, "boom");
+                SendReply(arg, Msg(arg.Player(), "AdminAirBoom"));
             }
 
             public void CcmdFill(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, $"filled the air around {BasePlayer.activePlayerList.Count(p => Refill(p.transform.position + Vector3.up * 0.9f))} player(s)");
+                SendReply(arg, Msg(arg.Player(), "AdminAirFilledAirAroundPlayer", BasePlayer.activePlayerList.Count(p => Refill(p.transform.position + Vector3.up * 0.9f))));
             }
 
             public void CcmdAir(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, bases.Count == 0 ? "no bases" : string.Join("\n", bases.Select(b => $"base at {(b.All.Count > 0 ? b.All.First() : Vector3.zero)}: air {b.Air * 100f:0.0}%, {MinutesLeft(b)} min, hydrogen {b.Hydrogen * 100f:0.0}%, co2 {b.Co2 * 100f:0.0}%, vented {b.Vented}/{b.Running}{(b.VentedIndoors > 0 ? $" ({b.VentedIndoors} into a sealed room)" : "")}, docks {b.DockAt.Count}, subs on panels {b.Panels.Count}, exhaust from {b.Smoking}, piped to {b.PipedTo.Count} from {b.PipedFrom}, supply {b.Supply:0.0} need {b.Need:0.0}, air by cell {(b.Dry.Count == 0 ? 0f : b.Dry.Min(c => GasAt(b, c).x)) * 100f:0}-{(b.Dry.Count == 0 ? 0f : b.Dry.Max(c => GasAt(b, c).x)) * 100f:0}%, flare-ups so far {flares}{(b.FlameAt.Count > 0 ? $", lowest flame limit {b.FlameAt.Min(f => Catches(b, f.Key)) * 100f:0.0}%" : "")}. {Report(null, b)}").ToArray()));
+                SendReply(arg, bases.Count == 0 ? Msg(arg.Player(), "AdminAirNoBases") : string.Join("\n", bases.Select(b => Msg(arg.Player(), "AdminAirBaseAirMinHydrogen", (b.All.Count > 0 ? b.All.First() : Vector3.zero), b.Air * 100f, MinutesLeft(b), b.Hydrogen * 100f, b.Co2 * 100f, b.Vented, b.Running, (b.VentedIndoors > 0 ? Msg(arg.Player(), "AdminAirIntoSealedRoom", b.VentedIndoors) : ""), b.DockAt.Count, b.Panels.Count, b.Smoking, b.PipedTo.Count, b.PipedFrom, b.Supply, b.Need, (b.Dry.Count == 0 ? 0f : b.Dry.Min(c => GasAt(b, c).x)) * 100f, (b.Dry.Count == 0 ? 0f : b.Dry.Max(c => GasAt(b, c).x)) * 100f, flares, (b.FlameAt.Count > 0 ? Msg(arg.Player(), "AdminAirLowestFlameLimit", b.FlameAt.Min(f => Catches(b, f.Key)) * 100f) : ""), Report(null, b))).ToArray()));
             }
 
             #endregion
@@ -10207,6 +10368,10 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminPanelsNoPanels", "no panels" },
+                { "AdminPanelsMissing", "missing" },
+                { "AdminPanelsShowsSubRoomSwitches", "#{0} at {1:F1}, {2}, shows {3}: {4}. Sub {5:0.00}/{6:0.0}, room {7:0.0}%, switches {8}, displays {9}, fitting {10} hose={11}" },
                 { "SubPanelNotAuthorized", "Only someone authorized on the tool cupboard here can set this panel." },
                 { "SubPanelPlacedThrough", "It works for submarines with extra tanks that park in this room. For one outside, run a hose to it from the manifold on the other side of the wall." },
                 { "SubPanelPlacedUnder", "It works for submarines with extra tanks that park in this room. For one outside, run a hose to it from the manifold under the panel: it couldn't go through this." },
@@ -10721,7 +10886,7 @@ namespace Oxide.Plugins
             public void CcmdPanel(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, panels.Count == 0 ? "no panels" : string.Join("\n", panels.Select(x => $"#{x.Key} at {x.Value.Sign.transform.position:F1}, {Modes[x.Value.Mode]}, shows {x.Value.Shows}: {Words(null, x.Value, x.Value.State)}. Sub {x.Value.SubAir:0.00}/{x.Value.SubMax:0.0}, room {x.Value.BaseAir * 100f:0.0}%, switches {string.Join("", x.Value.Switches.Select(s => s.IsOn() ? "1" : "0").ToArray())}, displays {string.Join("/", x.Value.Counters.Select(c => c.counterNumber.ToString()).ToArray())}, fitting {(Outside(x.Value) == null ? "missing" : Outside(x.Value).transform.position.ToString("F2"))} hose={Hosed(x.Value)}").ToArray()));
+                SendReply(arg, panels.Count == 0 ? Msg(arg.Player(), "AdminPanelsNoPanels") : string.Join("\n", panels.Select(x => Msg(arg.Player(), "AdminPanelsShowsSubRoomSwitches", x.Key, x.Value.Sign.transform.position, Modes[x.Value.Mode], x.Value.Shows, Words(null, x.Value, x.Value.State), x.Value.SubAir, x.Value.SubMax, x.Value.BaseAir * 100f, string.Join("", x.Value.Switches.Select(s => s.IsOn() ? "1" : "0").ToArray()), string.Join("/", x.Value.Counters.Select(c => c.counterNumber.ToString()).ToArray()), (Outside(x.Value) == null ? Msg(arg.Player(), "AdminPanelsMissing") : Outside(x.Value).transform.position.ToString("F2")), Hosed(x.Value))).ToArray()));
             }
 
             // 512 x 256 pictures, drawn for this plugin: the most a medium sign takes. Full colour, not a palette: a player's game refuses those and leaves the sign bare.
@@ -10771,6 +10936,9 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminBoardsNoAirSupplyBoards", "no air supply boards" },
+                { "AdminBoardsText", "#{0} at {1:F1} [{2}] {3}: {4}" },
                 { "AirBoardNotYours", "You can't take things from someone else's base." },
                 { "AirBoardPickUp", "{0}: hold the use key to pick it up." },   // the board's name
                 { "AirBoardTip", "{0}: {1}" },   // the board's name, what it says
@@ -11109,7 +11277,7 @@ namespace Oxide.Plugins
             public void CcmdBoards(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, boards.Count == 0 ? "no air supply boards" : string.Join("\n", boards.Select(x => $"#{x.Key} at {x.Value.Sign.transform.position:F1} [{x.Value.Shows}] {string.Join(" / ", x.Value.Counters.Select(c => c == null ? "-" : c.counterNumber.ToString()).ToArray())}: {x.Value.Says(null)}").ToArray()));
+                SendReply(arg, boards.Count == 0 ? Msg(arg.Player(), "AdminBoardsNoAirSupplyBoards") : string.Join("\n", boards.Select(x => Msg(arg.Player(), "AdminBoardsText", x.Key, x.Value.Sign.transform.position, x.Value.Shows, string.Join(" / ", x.Value.Counters.Select(c => c == null ? "-" : c.counterNumber.ToString()).ToArray()), x.Value.Says(null))).ToArray()));
             }
 
             // 512 x 256, drawn for this plugin (tools/icons/pumpart.py).
@@ -11153,6 +11321,9 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminExhaustUwbExhaustEndPuts", "/uwb.exhaust end   puts the connector on the next side. /uwb.exhaust nudge <right> <up> <toward you>   in centimetres, facing that side." },
+                { "AdminExhaustSideMovedRightUp", "Side {0} of {1}, moved {2:0} right, {3:0} up, {4:0} toward you." },
                 { "ExhaustTip", "{0}: {1}. {2}" },   // name, how it's running, where its exhaust goes
                 { "ExhaustRunning", "running" },
                 { "ExhaustOff", "off" },
@@ -11318,10 +11489,10 @@ namespace Oxide.Plugins
                     mount.Up += n[1] * 0.01f;
                     mount.Out += n[2] * 0.01f;
                 }
-                else { SendReply(p, "/uwb.exhaust end   puts the connector on the next side. /uwb.exhaust nudge <right> <up> <toward you>   in centimetres, facing that side."); return; }
+                else { SendReply(p, Msg(p, "AdminExhaustUwbExhaustEndPuts")); return; }
                 Store(Name, mount);
                 foreach (var g in generators) if (Pipe(g) != null) Fit(g);
-                SendReply(p, $"Side {mount.Side + 1} of {Ends.Length}, moved {-mount.Across * 100f:0} right, {mount.Up * 100f:0} up, {mount.Out * 100f:0} toward you.");
+                SendReply(p, Msg(p, "AdminExhaustSideMovedRightUp", mount.Side + 1, Ends.Length, -mount.Across * 100f, mount.Up * 100f, mount.Out * 100f));
                 Puts($"exhaust connector: side {mount.Side}, across {mount.Across:0.000}, up {mount.Up:0.000}, out {mount.Out:0.000}");
             }
 
@@ -11365,6 +11536,12 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg).
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminDiveFinsTankWithinM", "fins {0}, tank {1}, within {2:0} m\n" },
+                { "AdminDiveDry", "dry" },
+                { "AdminDiveWater", "in the water" },
+                { "AdminDiveSwitchedOff", ", switched off" },
+                { "AdminDiveNearBaseWearing", "{0}, near a base {1}, wearing [{2}]{3}" },
                 { "DiveTold", "Your diving gear goes on by itself near an underwater base, and comes off when you're out of the water. /uwb.fins switches that off." },   // once, the first time
                 { "DiveServerDecides", "The server decides this one." },   // /uwb.fins where the settings don't let players choose
                 { "DiveOff", "Your diving gear now stays where you put it." },
@@ -11541,14 +11718,14 @@ namespace Oxide.Plugins
             public void CcmdDive(ConsoleSystem.Arg arg)
             {
                 if (!Boss(arg)) return;
-                SendReply(arg, $"fins {setFins}, tank {setTank}, within {reach:0} m\n" + string.Join("\n", BasePlayer.activePlayerList.Select(p => $"{p.displayName}: {State(p)}").ToArray()));
+                SendReply(arg, Msg(arg.Player(), "AdminDiveFinsTankWithinM", setFins, setTank, reach) + string.Join("\n", BasePlayer.activePlayerList.Select(p => $"{p.displayName}: {State(p)}").ToArray()));
             }
 
             private string State(BasePlayer p)
             {
                 Swimmer s;
                 kept.Swimmers.TryGetValue(p.userID, out s);
-                return $"{(s != null && s.Wet ? "in the water" : "dry")}, near a base {AtBase(p.transform.position)}, wearing [{string.Join(", ", p.inventory.containerWear.itemList.Select(i => i.position + " " + i.info.shortname).ToArray())}]{(kept.Off.Contains(p.userID) ? ", switched off" : "")}";
+                return Msg(null, "AdminDiveNearBaseWearing", (s != null && s.Wet ? Msg(null, "AdminDiveWater") : Msg(null, "AdminDiveDry")), AtBase(p.transform.position), string.Join(", ", p.inventory.containerWear.itemList.Select(i => i.position + " " + i.info.shortname).ToArray()), (kept.Off.Contains(p.userID) ? Msg(null, "AdminDiveSwitchedOff") : ""));
             }
 
             public void OnPlayerDisconnected(BasePlayer p, string reason) { Swimmer s; if (p != null && kept.Swimmers.TryGetValue(p.userID, out s) && s.Fins == null && s.Tank == null) kept.Swimmers.Remove(p.userID); }
@@ -11585,6 +11762,9 @@ namespace Oxide.Plugins
             // Texts players see, in English (Msg). The guide's own pages aren't here: they're in data/UnderWhaterBuild/Guide-<language>.json.
             public static readonly Dictionary<string, string> Texts = new Dictionary<string, string>
             {
+                // What admins see from the uwb. commands
+                { "AdminGuideGuideTextHasBeen", "The guide's text has been read again." },
+                { "AdminGuideUwbGuideReloadReads", "uwb.guide reload reads its text again after you've changed the file. Players open it with /" },
                 { "GuideBack", "BACK" },
                 { "GuideNext", "NEXT" },
                 { "GuidePage", "page {0} of {1}" },   // this page, how many pages there are
@@ -11920,8 +12100,8 @@ namespace Oxide.Plugins
             {
                 var p = arg.Player();
                 var what = arg.GetString(0, "open");
-                if (what == "reload" && (Boss(arg))) { Turn(); SendReply(arg, "The guide's text has been read again."); return; }
-                if (p == null) { if (arg.Connection == null) SendReply(arg, "uwb.guide reload reads its text again after you've changed the file. Players open it with /" + command); return; }
+                if (what == "reload" && (Boss(arg))) { Turn(); SendReply(arg, Msg(arg.Player(), "AdminGuideGuideTextHasBeen")); return; }
+                if (p == null) { if (arg.Connection == null) SendReply(arg, Msg(arg.Player(), "AdminGuideUwbGuideReloadReads") + command); return; }
                 if (what == "close") Close(p);
                 else if (what == "page") Show(p, arg.GetInt(1));
                 else if (what == "chapter") { int n = arg.GetInt(1); Show(p, Mathf.Max(0, Cut(For(p)).FindIndex(x => x.Chapter == n))); }
